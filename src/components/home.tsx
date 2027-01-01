@@ -1,76 +1,48 @@
 'use client';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { PACKS } from '@/lib/content';
-import { TOTAL, cleanText, type Ask, type Card } from '@/lib/engine';
-import { play } from '@/lib/sound';
-import { localGame, patchPrefs, prefs, useStore } from '@/lib/store';
-import { CardBack, CardFront } from './cards';
-import { Bar, Button, Input, Page, Panel, Plaque, Title, useToast } from './ui';
+import { gameInfo, type Mode } from '@/lib/packs';
+import { localGame, patchPrefs, prefs, seat, useStore } from '@/lib/store';
+import { GamePicker } from './game-picker';
+import { Bar, Button, Input, Page, Panel, Plaque, Title } from './ui';
 
-// Teaser cards: harmless ones without a name or place marker.
-const TEASERS: Record<Ask, Card[]> = { truth: [], dare: [] };
-for (const p of PACKS.filter((p) => p.id === 'classic' || p.id === 'silly')) {
-  for (const [kind, lines] of [['truth', p.truths], ['dare', p.dares]] as const) {
-    for (const text of lines) if (!/^[@#]|\{p\}/.test(text) && text.length < 75) TEASERS[kind].push({ id: text, text, pack: p.id, heat: 0 });
-  }
-}
-
-function Teaser({ kind, tilt }: { kind: Ask; tilt: string }) {
-  const [card, setCard] = useState<Card | null>(null);
-  const draw = () => { play('deal'); setCard(TEASERS[kind][Math.floor(Math.random() * TEASERS[kind].length)]!); };
-  return (
-    <div className={`${tilt} grid transition-transform duration-200 ease-[steps(4)] hover:rotate-0`}>
-      {card
-        ? <button type="button" onClick={draw} className="grid text-left *:min-h-[clamp(210px,38dvh,320px)]" aria-label={`${card.text} Tap for another.`}><CardFront key={card.id} compact kind={kind} card={card} /></button>
-        : <CardBack kind={kind} onClick={draw} />}
-    </div>
-  );
-}
-
-export function Home() {
+export function Home({ counts }: { counts: Record<Mode, number> }) {
   const router = useRouter();
-  const ongoing = useStore(localGame)?.turn;
-  const { name } = useStore(prefs);
+  const { mode } = useStore(prefs);
+  const saved = useStore(localGame);
+  const room = useStore(seat);
   const [code, setCode] = useState('');
-  const [toastView, toast] = useToast();
-
-  const ready = () => {
-    if (cleanText(name, 14)) return true;
-    toast('Enter your name first.');
-    document.getElementById('my-name')?.focus();
-    return false;
-  };
-  const join = (e: FormEvent) => {
-    e.preventDefault();
-    if (code.length !== 4) return toast('Room codes are 4 letters.');
-    if (ready()) router.push(`/r/${code}?join`);
-  };
+  const game = gameInfo(mode);
+  const ongoing = saved && saved.phase !== 'over' ? saved : null;
   return (
     <Page>
-      {toastView}
       <Bar />
-      <section className="grid items-center gap-7 pt-2 pb-3 md:grid-cols-2 md:gap-10 md:py-8">
-        <div className="grid gap-5 max-md:text-center">
-          <Title className="text-[clamp(56px,16vw,104px)] !leading-[.95]">Truth or dare</Title>
-          <p className="text-lg/7 text-[#cfccc6]">{TOTAL} cards, your own rules, and a spicy mode for when the kids are gone. Tap a card to try one.</p>
+      <Title className="pt-3 text-center text-[clamp(50px,14vw,100px)] !leading-[.95] md:pt-6">Pick a game</Title>
+      {(ongoing || room) && (
+        <div className="flex flex-wrap justify-center gap-3">
+          {ongoing && <Button onClick={() => router.push(`/play/${ongoing.mode}`)}>Continue {gameInfo(ongoing.mode).name}</Button>}
+          {room && <Button onClick={() => router.push(`/r/${room.code}`)}>Back to room {room.code}</Button>}
         </div>
-        <div className="grid grid-cols-2 gap-3 px-1"><Teaser kind="truth" tilt="-rotate-3" /><Teaser kind="dare" tilt="rotate-3" /></div>
-      </section>
-      <div className="grid items-stretch gap-5 md:grid-cols-2">
-        <Panel title="Online room">
-          <form onSubmit={join} className="grid gap-4 p-4">
-            <label className="font-pixel grid gap-1.5 text-[17px]/5">Your name<Input id="my-name" maxLength={14} autoComplete="nickname" value={name} onChange={(e) => patchPrefs({ name: e.target.value })} /></label>
-            <Button tone="orange" className="min-h-14 text-xl" onClick={() => { if (ready()) router.push('/r/new'); }}>Create a room</Button>
-            <div className="flex items-end gap-2.5 border-t-2 border-black/30 pt-4">
-              <label className="font-pixel grid min-w-0 flex-1 gap-1.5 text-[17px]/5">Got a code?<Input id="room-code" maxLength={4} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="ABCD" value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))} className="text-2xl! tracking-[.2em]" /></label>
-              <Button type="submit" disabled={code.length !== 4}>Join</Button>
+      )}
+      <div className="pt-2"><GamePicker value={mode} onChange={(next) => patchPrefs({ mode: next })} counts={counts} /></div>
+      <div className="grid gap-5 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Panel title={game.name}>
+          <div className="grid gap-4 p-4">
+            <p aria-live="polite" className="min-h-12">{game.how}</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-1.5"><Button tone="orange" className="min-h-14! text-xl!" onClick={() => router.push('/r/new')}>Online room</Button><p className="text-center text-sm text-dim">Everyone on their own phone</p></div>
+              <div className="grid gap-1.5"><Button tone="orange" className="min-h-14! text-xl!" onClick={() => router.push(`/play/${mode}`)}>One phone</Button><p className="text-center text-sm text-dim">Share this screen</p></div>
+            </div>
+          </div>
+        </Panel>
+        <Panel title="Join a room">
+          <form className="grid gap-4 p-4" onSubmit={(e: FormEvent) => { e.preventDefault(); if (code.length === 4) router.push(`/r/${code}?join`); }}>
+            <label htmlFor="room-code" className="md:min-h-12">Type the four letters on the host&apos;s screen.</label>
+            <div className="flex gap-2.5">
+              <Input id="room-code" maxLength={4} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="ABCD" value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))} className="font-pixel min-h-14! text-3xl! tracking-[.2em]" />
+              <Button type="submit" tone={code.length === 4 ? 'orange' : undefined} disabled={code.length !== 4} className="min-h-14! text-xl!">Join</Button>
             </div>
           </form>
-        </Panel>
-        <Panel title="One phone" className="flex flex-col">
-          <div className="grid flex-1 content-between gap-4 p-4"><p>Put in everyone&apos;s names and pass it around. Your game is saved on this phone, so closing the tab won&apos;t lose it.</p>
-            <Button tone="orange" className="min-h-14 text-xl" onClick={() => router.push('/play')}>{ongoing ? 'Continue your game' : 'Pass the phone'}</Button></div>
         </Panel>
       </div>
       <Plaque className="grid gap-4 px-4 pt-4 pb-5 text-center md:grid-cols-3">

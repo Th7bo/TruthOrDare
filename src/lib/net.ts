@@ -55,7 +55,7 @@ export function connect(hello: Hello, on: Handlers): Connection {
       else {
         const gone = msg.code === 'no_room' || msg.code === 'no_seat';
         if (gone) seat.set(null);
-        if (gone || !mine) end({ message: msg.message, code: msg.code }); // we never got in
+        if (gone || !mine) end({ message: gone && mine ? 'That room is gone. It closed or the server restarted.' : msg.message, code: msg.code });
         else on.onError(msg.message);
       }
     };

@@ -32,6 +32,7 @@ const SOUNDS = {
   deal: () => [330, 440, 660].forEach((f, i) => tone(f, f * 1.1, 0.07, 0.05, i * 0.06)),
   tick: () => tone(900, 700, 0.04, 0.04),
   buzzer: () => { tone(170, 90, 0.5, 0.1); tone(120, 70, 0.6, 0.08, 0.1); },
+  reveal: () => [392, 523].forEach((f, i) => tone(f, f, 0.12, 0.05, i * 0.1)),
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.16, 0.05, i * 0.12)),
 };
 export const play = (name: keyof typeof SOUNDS) => { if (!muted.get() && ctx?.state === 'running') SOUNDS[name](); };

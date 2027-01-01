@@ -1,37 +1,14 @@
-// Game rules. Pure and shared: the browser runs this for one-phone games,
+// Truth or Dare rules. Pure and shared: the browser runs this for one-phone games,
 // the server runs the same code for online rooms.
-import { PACKS, CHAOS, FORFEITS, type Heat } from './content.ts';
-
-export const MAX_PLAYERS = 16;
-export const MAX_CUSTOM = 100;
-/** How many dealt cards to remember, comfortably more than exist. */
-export const MAX_SEEN = 4000;
-export const COLORS = ['#e5484d', '#4f7fe0', '#f2a33a', '#4fae5b', '#b06ad9', '#35b5b0', '#e77fb0', '#c9b458'];
+import { PACKS, CHAOS, FORFEITS } from './content.ts';
+import { cleanSeen, draw, drawFromPiles, pick, type Rng } from './deck.ts';
+import type { Heat } from './packs.ts';
+import { MAX_SEEN, MIX, RuleError, cleanCustom, cleanSettings, cleanText, customFor, type CustomCard, type Seat, type Settings } from './settings.ts';
 
 export type Ask = 'truth' | 'dare';
 export type Kind = Ask | 'chaos' | 'forfeit';
 
-export interface Settings {
-  packs: string[];
-  /** 0 off, 1 flirty, 2 flirty + 18+ */
-  heat: Heat;
-  /** How much of the deck is spicy once heat > 0 */
-  mix: 'some' | 'half' | 'all';
-  place: 'room' | 'remote';
-  order: 'circle' | 'random';
-  /** -1 is unlimited */
-  skips: 0 | 1 | 3 | -1;
-  /** Seconds for dares, 0 is off */
-  timer: 0 | 30 | 60 | 90;
-  /** Points to win, 0 is endless */
-  goal: 0 | 10 | 20 | 30;
-  chaos: boolean;
-  /** Two truths in a row, then it has to be a dare */
-  noHiding: boolean;
-}
-export interface CustomCard { kind: Ask; text: string }
 export interface Card { id: string; text: string; pack: string; heat: Heat }
-export interface Seat { id: string; name: string; color: string }
 export interface Player extends Seat {
   score: number;
   truths: number;
@@ -54,6 +31,7 @@ export interface Turn {
 }
 /** What every player may see. */
 export interface GameView {
+  mode: 'tod';
   phase: 'pick' | 'card' | 'over';
   players: Player[];
   settings: Settings;
@@ -71,54 +49,7 @@ export type Action =
   | { type: 'answer'; text: string; n?: number }
   | { type: 'swap' | 'timer' | 'done' | 'skip' | 'pass' | 'end'; n?: number };
 
-type Rng = () => number;
 interface PileCard extends Card { place?: Settings['place'] }
-
-const MILD = PACKS.filter((p) => p.heat === 0).map((p) => p.id);
-export const DEFAULTS: Settings = {
-  packs: MILD, heat: 0, mix: 'half', place: 'room', order: 'circle', skips: 3, timer: 60, goal: 0, chaos: true, noHiding: true,
-};
-const CHOICES: { [K in Exclude<keyof Settings, 'packs'>]: readonly Settings[K][] } = {
-  heat: [0, 1, 2], mix: ['some', 'half', 'all'], place: ['room', 'remote'], order: ['circle', 'random'],
-  skips: [0, 1, 3, -1], timer: [0, 30, 60, 90], goal: [0, 10, 20, 30], chaos: [true, false], noHiding: [true, false],
-};
-const MIX = { some: 0.25, half: 0.5, all: 1 };
-
-export class RuleError extends Error {
-  code?: string;
-  constructor(message: string, code?: string) {
-    super(message);
-    this.code = code;
-  }
-}
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
-
-/** Accepts anything (network input, old localStorage) and returns valid settings. */
-export function cleanSettings(raw: unknown): Settings {
-  const src = isRecord(raw) ? raw : {};
-  const one = <K extends keyof typeof CHOICES>(key: K): Settings[K] =>
-    (CHOICES[key] as readonly Settings[K][]).find((v) => v === src[key]) ?? DEFAULTS[key];
-  const { packs: wanted } = src;
-  const packs = Array.isArray(wanted) ? MILD.filter((id) => wanted.includes(id)) : MILD;
-  return {
-    packs: packs.length ? packs : MILD,
-    heat: one('heat'), mix: one('mix'), place: one('place'), order: one('order'), skips: one('skips'),
-    timer: one('timer'), goal: one('goal'), chaos: one('chaos'), noHiding: one('noHiding'),
-  };
-}
-
-export const cleanText = (s: unknown, max: number) =>
-  (typeof s === 'string' ? s : '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-
-export function cleanCustom(list: unknown): CustomCard[] {
-  if (!Array.isArray(list)) return [];
-  return list
-    .flatMap((c: unknown): CustomCard[] =>
-      isRecord(c) && (c.kind === 'truth' || c.kind === 'dare') ? [{ kind: c.kind, text: cleanText(c.text, 200) }] : [])
-    .filter((c) => c.text.length >= 3)
-    .slice(0, MAX_CUSTOM);
-}
 
 const parse = (line: string, id: string, pack: string, heat: Heat): PileCard => {
   const place = line[0] === '@' ? 'room' : line[0] === '#' ? 'remote' : undefined;
@@ -131,9 +62,7 @@ const BUILT_IN = PACKS.map((p) => ({
   dare: p.dares.map((l, i) => parse(l, `${p.id}-d${i}`, p.id, p.heat)),
 }));
 export const COUNTS: Record<string, number> = Object.fromEntries(PACKS.map((p) => [p.id, p.truths.length + p.dares.length]));
-export const TOTAL = Object.values(COUNTS).reduce((a, b) => a + b, 0) + CHAOS.length + FORFEITS.length;
 
-const pick = <T>(arr: readonly T[], rng: Rng): T => arr[Math.floor(rng() * arr.length)]!;
 const plain = (texts: string[], pack: string): PileCard[] => texts.map((text, i) => ({ id: `${pack}-${i}`, text, pack, heat: 0 }));
 
 export function createGame({ players, settings, custom = [], seen = [] }: {
@@ -141,8 +70,8 @@ export function createGame({ players, settings, custom = [], seen = [] }: {
 }): Game {
   if (players.length < 2) throw new RuleError('You need at least two players.');
   const game: Game = {
-    phase: 'pick', players: [], settings: cleanSettings(settings), custom: cleanCustom(custom),
-    used: Array.isArray(seen) ? seen.filter((s): s is string => typeof s === 'string' && s.length < 24).slice(-MAX_SEEN) : [],
+    mode: 'tod', phase: 'pick', players: [], settings: cleanSettings(settings), custom: customFor('tod', cleanCustom(custom)),
+    used: cleanSeen(seen, MAX_SEEN),
     turn: null, count: 0, sinceChaos: 0, winnerId: null,
   };
   for (const p of players) addPlayer(game, p);
@@ -199,25 +128,11 @@ function startTurn(game: Game, prevId: string, rng: Rng) {
     game.sinceChaos = 0;
     game.phase = 'card';
     game.turn.kind = 'chaos';
-    game.turn.card = drawFrom(game, plain(CHAOS, 'chaos'), rng);
+    game.turn.card = face(draw(game, plain(CHAOS, 'chaos'), rng));
   }
 }
 
-function drawFrom(game: Game, cards: PileCard[], rng: Rng): Card {
-  const used = new Set(game.used);
-  let fresh = cards.filter((c) => !used.has(c.id));
-  if (!fresh.length) {
-    // Everything was dealt: reshuffle this pile, keeping the most recent card out.
-    const ids = new Set(cards.map((c) => c.id));
-    const last = game.used.findLast((id) => ids.has(id));
-    game.used = game.used.filter((id) => !ids.has(id) || id === last);
-    fresh = cards.filter((c) => c.id !== last);
-    if (!fresh.length) fresh = cards;
-  }
-  const { id, text, pack, heat } = pick(fresh, rng);
-  game.used.push(id);
-  return { id, text, pack, heat };
-}
+const face = ({ id, text, pack, heat }: PileCard): Card => ({ id, text, pack, heat });
 
 function deal(game: Game, turn: Turn, kind: Ask, rng: Rng): Card {
   const s = game.settings;
@@ -228,11 +143,7 @@ function deal(game: Game, turn: Turn, kind: Ask, rng: Rng): Card {
     c.kind === kind ? [{ id: `custom-${i}`, text: c.text, pack: 'custom', heat: 0 }] : []);
   if (own.length) mild.push(own);
   const hot = piles(BUILT_IN.filter((p) => p.heat > 0 && p.heat <= s.heat));
-  let from = hot.length && rng() < MIX[s.mix] ? hot : mild;
-  const used = new Set(game.used);
-  const unseen = from.filter((pile) => pile.some((c) => !used.has(c.id)));
-  if (unseen.length) from = unseen;
-  const card = drawFrom(game, pick(from, rng), rng);
+  const card = face(drawFromPiles(game, hot.length && rng() < MIX[s.mix] ? hot : mild, rng));
   const others = game.players.filter((p) => p.id !== turn.playerId);
   const here = others.filter((p) => !p.away);
   const target = pick(here.length ? here : others, rng);
@@ -305,7 +216,7 @@ export function act(game: Game, action: Action, { rng = Math.random, now = Date.
           turn.kind = 'forfeit';
           turn.deadline = null;
           turn.answer = '';
-          turn.card = drawFrom(game, plain(FORFEITS, 'forfeit'), rng);
+          turn.card = face(draw(game, plain(FORFEITS, 'forfeit'), rng));
           return;
         }
         player.skipsLeft--;

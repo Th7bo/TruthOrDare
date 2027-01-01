@@ -5,7 +5,7 @@ type Props = { params: Promise<{ code: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { code } = await params;
-  const title = /^[a-z]{4}$/i.test(code) ? `Join room ${code.toUpperCase()} · Truth or Dare` : 'Truth or Dare';
+  const title = /^[a-z]{4}$/i.test(code) ? `Join room ${code.toUpperCase()} · Party Cards` : 'Party Cards';
   return { title, openGraph: { title, description: 'You have been invited to a game.' } };
 }
 

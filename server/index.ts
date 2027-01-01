@@ -13,7 +13,7 @@ const http = createServer((req, res) => {
   else void handle(req, res);
 });
 const rooms = attachRooms(http, app.getUpgradeHandler());
-http.listen(port, '0.0.0.0', () => console.log(`Truth or Dare is listening on port ${port}`));
+http.listen(port, '0.0.0.0', () => console.log(`Party Cards is listening on port ${port}`));
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

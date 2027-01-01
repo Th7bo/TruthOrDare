@@ -1,11 +1,9 @@
 // Online rooms, kept in memory. One process owns every room, so run one replica.
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { WebSocket } from 'ws';
-import {
-  COLORS, MAX_CUSTOM, MAX_PLAYERS, RuleError, act, addPlayer, begin,
-  cleanCustom, cleanSettings, cleanText, createGame, removePlayer,
-  type Action, type CustomCard, type Game, type Settings,
-} from '../src/lib/engine.ts';
+import { joinGame, leaveGame, playAction, setAway, startGame, viewFor, type AnyAction, type AnyGame } from '../src/lib/games.ts';
+import { isMode, type Mode } from '../src/lib/packs.ts';
+import { COLORS, MAX_CUSTOM, MAX_PLAYERS, RuleError, cleanCustom, cleanSettings, cleanText, customFor, type CustomCard, type Settings } from '../src/lib/settings.ts';
 import { SHOUTS, type RoomView, type ServerMsg, type Shout } from '../src/lib/protocol.ts';
 
 /** Parsed JSON from a client. Nothing in it is trusted until it is checked. */
@@ -24,10 +22,11 @@ export interface Room {
   code: string;
   players: Member[];
   hostId: string;
+  mode: Mode;
   settings: Settings;
   custom: CustomCard[];
   seen: unknown;
-  game: Game | null;
+  game: AnyGame | null;
   touched: number;
 }
 
@@ -36,7 +35,7 @@ const MAX_ROOMS = 2000;
 const HOST_GRACE = 20_000;
 const EMPTY_TTL = 15 * 60_000;
 const IDLE_TTL = 12 * 3600_000;
-const builtIn = (game: Game) => game.used.filter((id) => !id.startsWith('custom-'));
+const builtIn = (game: AnyGame) => game.used.filter((id) => !id.startsWith('custom-'));
 
 export class Rooms {
   map = new Map<string, Room>();
@@ -66,7 +65,7 @@ export class Rooms {
   create(ws: WebSocket, msg: Incoming) {
     if (this.map.size >= MAX_ROOMS) throw new RuleError('All rooms are full right now. Try again in a few minutes.');
     const room: Room = {
-      code: this.#code(), players: [], hostId: '', settings: cleanSettings(msg.settings),
+      code: this.#code(), players: [], hostId: '', mode: isMode(msg.mode) ? msg.mode : 'tod', settings: cleanSettings(msg.settings),
       custom: cleanCustom(msg.custom), seen: msg.seen, game: null, touched: Date.now(),
     };
     if (msg.adult !== true) room.settings.heat = 0;
@@ -96,12 +95,16 @@ export class Rooms {
       throw new RuleError('This room has spicy cards on. You need to be 18 or older.', 'adult');
     }
     const player = this.#seat(room, msg, ws);
-    if (room.game && room.game.phase !== 'over') addPlayer(room.game, player);
+    if (room.game && room.game.phase !== 'over') joinGame(room.game, player);
     return { room, player };
   }
 
   #presence(room: Room) {
-    for (const p of room.game?.players ?? []) p.away = !room.players.find((q) => q.id === p.id)?.ws;
+    if (room.game) setAway(room.game, this.#offline(room));
+  }
+
+  #offline(room: Room) {
+    return room.players.filter((p) => !p.ws).map((p) => p.id);
   }
 
   drop(room: Room, player: Member, ws: WebSocket) {
@@ -116,7 +119,7 @@ export class Rooms {
     const at = room.players.findIndex((p) => p.id === id);
     if (at < 0) return;
     const [gone] = room.players.splice(at, 1);
-    if (room.game) removePlayer(room.game, id);
+    if (room.game) leaveGame(room.game, id);
     if (!room.players.length) this.map.delete(room.code);
     else if (room.hostId === id) room.hostId = (room.players.find((p) => p.ws) ?? room.players[0]!).id;
     return gone;
@@ -129,6 +132,11 @@ export class Rooms {
     const playing = room.game && room.game.phase !== 'over';
     switch (msg.type) {
       case 'adult': me.adult = true; break;
+      case 'mode':
+        needHost();
+        if (playing) throw new RuleError('Finish this game before switching.');
+        if (isMode(msg.mode)) room.mode = msg.mode;
+        break;
       case 'settings': {
         needHost();
         if (playing) throw new RuleError('Finish this game before changing settings.');
@@ -145,7 +153,10 @@ export class Rooms {
         room.custom.push(card);
         break;
       }
-      case 'clearCustom': needHost(); if (!playing) room.custom = []; break;
+      case 'clearCustom':
+        needHost();
+        if (!playing) room.custom = room.custom.filter((c) => !customFor(room.mode, [c]).length);
+        break;
       case 'start': {
         needHost();
         if (playing) return;
@@ -154,10 +165,7 @@ export class Rooms {
         }
         // Carry dealt cards over so a rematch stays fresh.
         const seen = room.game ? builtIn(room.game) : room.seen;
-        const game = createGame({ players: room.players, settings: room.settings, custom: room.custom, seen });
-        room.game = game;
-        this.#presence(room);
-        begin(game);
+        room.game = startGame(room.mode, { players: room.players, settings: room.settings, custom: room.custom, seen }, this.#offline(room));
         break;
       }
       case 'lobby':
@@ -169,13 +177,9 @@ export class Rooms {
         break;
       case 'act': {
         if (!room.game || !playing || !msg.action || typeof msg.action !== 'object') return;
-        const action = msg.action as Action; // act() rejects anything it doesn't know
-        const { type } = action;
-        const mine = room.game.turn?.playerId === me.id;
-        if (type === 'end' || type === 'pass') needHost();
-        else if (!mine && !host) throw new RuleError('Wait for your turn.');
-        if (type === 'answer' && !mine) return;
-        act(room.game, action);
+        const action = msg.action as AnyAction; // the rules reject anything they don't know
+        this.#allow(room.game, me, host, action.type);
+        playAction(room.game, action, me.id);
         break;
       }
       case 'shout': {
@@ -203,13 +207,25 @@ export class Rooms {
     this.broadcast(room);
   }
 
+  /** Who may do what in a running game. */
+  #allow(game: AnyGame, me: Member, host: boolean, type: AnyAction['type']) {
+    if (game.mode === 'tod') {
+      const mine = game.turn?.playerId === me.id;
+      if (type === 'end' || type === 'pass') { if (!host) throw new RuleError('Only the host can do that.'); }
+      else if (type === 'answer' ? !mine : !mine && !host) throw new RuleError('Wait for your turn.');
+      return;
+    }
+    if (type === 'tally') throw new RuleError('Everyone votes for themselves in a room.');
+    // Anyone can veto a spicy card. Everything else that moves the game is up to the host.
+    const open = type === 'vote' || (type === 'skip' && (game.round?.card.heat ?? 0) > 0);
+    if (!open && !host) throw new RuleError('Only the host can do that.');
+  }
+
   view(room: Room, me: Member): RoomView {
-    const g = room.game;
-    // Listed by hand so the deck and everyone's custom cards never leave the server.
-    const game = g && { phase: g.phase, players: g.players, settings: g.settings, turn: g.turn, count: g.count, winnerId: g.winnerId };
     return {
       type: 'room', now: Date.now(), code: room.code, you: me.id, hostId: room.hostId,
-      settings: room.settings, customCount: room.custom.length, game,
+      mode: room.mode, settings: room.settings,
+      customCount: customFor(room.mode, room.custom).length, game: room.game && viewFor(room.game, me.id),
       players: room.players.map((p) => ({ id: p.id, name: p.name, color: p.color, adult: p.adult, online: !!p.ws })),
     };
   }

@@ -2,19 +2,24 @@
 import { useRouter } from 'next/navigation';
 import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { cleanText } from '@/lib/engine';
+import { gameInfo } from '@/lib/packs';
+import { cleanText } from '@/lib/settings';
+import type { AnyAction } from '@/lib/games';
 import { connect, type Connection, type End } from '@/lib/net';
-import type { ClientMsg, Hello, RoomView } from '@/lib/protocol';
+import type { ClientMsg, Hello, RoomView, Shout } from '@/lib/protocol';
 import { patchPrefs, prefs, seat, seen, useMounted, useStore } from '@/lib/store';
-import { GameBoard, GameOver, type LiveShout } from './game-board';
+import { GameMenu, type LiveShout } from './board-parts';
+import { GamePicker } from './game-picker';
 import { CustomCards, HEATS, Preview, SettingsPanels } from './settings';
 import { PACK_NAMES } from './cards';
-import { AdultGate, Bar, BarButton, Button, Face, Footer, Hint, Input, Name, Page, Panel, Plaque, Remove, Sub, Title, useToast } from './ui';
+import { TruthOrDareBoard, TruthOrDareOver } from './truth-or-dare';
+import { VoteBoard, VoteOver } from './vote-board';
+import { AdultGate, Bar, Button, ConfirmButton, Face, Footer, Hint, Input, Name, Page, Panel, Plaque, Remove, Sub, Title, useToast } from './ui';
 
 /** What to say to the server without asking anything first, if we can. */
 function firstHello(code: string): Hello | null {
-  const { name, adult, settings, custom } = prefs.get();
-  if (code === 'NEW') return name ? { type: 'create', name, adult, settings, custom, seen: seen.get() } : null;
+  const { mode, name, adult, settings, custom } = prefs.get();
+  if (code === 'NEW') return name ? { type: 'create', mode, name, adult, settings, custom, seen: seen.get() } : null;
   const saved = seat.get();
   if (saved?.code === code) return { type: 'join', ...saved };
   // ?join means the name was already typed on the home page.
@@ -27,7 +32,7 @@ export function OnlineRoom({ code }: { code: string }) {
 
 function Entry({ code }: { code: string }) {
   const router = useRouter();
-  const { name, adult } = useStore(prefs);
+  const { name, adult, mode } = useStore(prefs);
   const [session, setSession] = useState(() => ({ hello: firstHello(code), id: 0 }));
   const [gate, setGate] = useState(false);
   const [toastView, toast] = useToast();
@@ -51,7 +56,7 @@ function Entry({ code }: { code: string }) {
       {toastView}
       {gate && <AdultGate onNo={() => setGate(false)} onYes={() => { setGate(false); enter(true); }} />}
       <Bar />
-      <Plaque className="px-4 pt-6 pb-7 text-center"><Sub className="mb-3">{creating ? 'New game' : 'Join room'}</Sub><Title className="text-6xl">{creating ? 'Room' : code}</Title></Plaque>
+      <Plaque className="px-4 pt-6 pb-7 text-center"><Sub className="mb-3">{creating ? gameInfo(mode).name : 'Join room'}</Sub><Title className="text-6xl">{creating ? 'New room' : code}</Title></Plaque>
       <Panel title="Who are you?">
         <form className="grid gap-4 p-4" onSubmit={(e: FormEvent) => { e.preventDefault(); enter(adult); }}>
           <label className="font-pixel grid gap-1.5 text-[17px]/5">Your name<Input id="my-name" maxLength={14} autoComplete="nickname" value={name} onChange={(e) => patchPrefs({ name: e.target.value })} /></label>
@@ -99,25 +104,11 @@ function Connected({ hello, onEnd }: { hello: Hello; onEnd: (why: End) => void }
   const { game, settings: s } = room;
   const me = room.players.find((p) => p.id === room.you)!;
   const isHost = room.hostId === room.you;
-  const leave = () => { if (confirm('Leave this room? Your score goes with you.')) send({ type: 'leave' }); };
-  const bar = (
-    <Bar code={room.code} lost={lost} onLeave={leave}>
-      {isHost && game?.turn && <BarButton onClick={() => send({ type: 'act', action: { type: 'end' } })}>End game</BarButton>}
-    </Bar>
-  );
-  if (game?.phase === 'over') {
-    return <>{toastView}<GameOver game={game} bar={bar}>{isHost
-      ? <><Button onClick={() => send({ type: 'lobby' })}>Back to lobby</Button><Button tone="orange" onClick={() => send({ type: 'start' })}>Play again</Button></>
-      : <p className="text-center text-dim">Waiting for the host to start another round.</p>}</GameOver></>;
-  }
-  if (game?.turn) {
-    return <>{toastView}<GameBoard game={game} turn={game.turn} me={room.you} isHost={isHost} offset={offset} shouts={shouts} bar={bar} onAct={(action) => send({ type: 'act', action })} onShout={(text) => send({ type: 'shout', text })} /></>;
-  }
-
+  const leave = () => send({ type: 'leave' });
   const url = `${location.origin}/r/${room.code}`;
   const share = async () => {
     try {
-      if (navigator.share) await navigator.share({ title: 'Truth or dare', text: `Join my room: ${room.code}`, url });
+      if (navigator.share) await navigator.share({ title: gameInfo(room.mode).name, text: `Join my room: ${room.code}`, url });
       else {
         await navigator.clipboard.writeText(url);
         toast('Link copied.');
@@ -126,6 +117,24 @@ function Connected({ hello, onEnd }: { hello: Hello; onEnd: (why: End) => void }
       if (!(err instanceof DOMException && err.name === 'AbortError')) toast(`Send them this link: ${url}`);
     }
   };
+  const bar = (
+    <Bar code={room.code} lost={lost}>
+      {game && game.phase !== 'over' && (
+        <GameMenu players={game.players} me={room.you} onShare={share} onLeave={leave}
+          onEnd={isHost ? () => send({ type: 'act', action: { type: 'end' } }) : undefined} onRemove={isHost ? (id) => send({ type: 'kick', id }) : undefined} />
+      )}
+    </Bar>
+  );
+  if (game?.phase === 'over') {
+    const exits = isHost
+      ? <><Button onClick={() => send({ type: 'lobby' })}>Change game</Button><Button tone="orange" onClick={() => send({ type: 'start' })}>Play again</Button></>
+      : <p className="text-center text-dim">Waiting for the host to start another round.</p>;
+    return <>{toastView}{game.mode === 'tod' ? <TruthOrDareOver game={game} bar={bar}>{exits}</TruthOrDareOver> : <VoteOver game={game} bar={bar}>{exits}</VoteOver>}</>;
+  }
+  const shared = { me: room.you, isHost, shouts, bar, onShout: (text: Shout) => send({ type: 'shout', text }), onAct: (action: AnyAction) => send({ type: 'act', action }) };
+  if (game?.mode === 'tod' && game.turn) return <>{toastView}<TruthOrDareBoard game={game} turn={game.turn} offset={offset} {...shared} /></>;
+  if (game && game.mode !== 'tod' && game.round) return <>{toastView}<VoteBoard game={game} round={game.round} {...shared} /></>;
+
   const confirmAdult = () => { send({ type: 'adult' }); patchPrefs({ adult: true }); };
   const spicy = s.heat > 0;
   const pending = spicy ? room.players.filter((p) => !p.adult).length : 0;
@@ -140,6 +149,10 @@ function Connected({ hello, onEnd }: { hello: Hello; onEnd: (why: End) => void }
         <div className="grid flex-[1_1_220px] justify-items-start gap-3"><Sub>Room code</Sub><Title className="text-[clamp(60px,15vw,92px)] tracking-widest">{room.code}</Title>
           <p>Scan it, or go to <b className="break-all">{location.host}</b> and type the code.</p><Button onClick={share}>Share link</Button></div>
       </Plaque>
+      <Panel title="Game">
+        {isHost ? <GamePicker small value={room.mode} onChange={(mode) => { send({ type: 'mode', mode }); patchPrefs({ mode }); }} /> : <p className="font-pixel px-4 pt-3 text-2xl/7">{gameInfo(room.mode).name}</p>}
+        <p className={`px-4 pb-4 ${isHost ? 'pt-1' : 'pt-1.5'}`}>{gameInfo(room.mode).how}</p>
+      </Panel>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <Panel title={`Players (${room.players.length})`}>
@@ -153,14 +166,16 @@ function Connected({ hello, onEnd }: { hello: Hello; onEnd: (why: End) => void }
             {spicy && !me.adult && <div className="flex items-center justify-between gap-3 border-t-2 border-black/30 px-4 py-3"><Hint>The host turned on spicy cards. Confirm you&apos;re 18 or older, or ask for a clean game.</Hint><Button tone="orange" className="flex-none" onClick={() => setAsking(true)}>Confirm</Button></div>}
           </Panel>
           {isHost
-            ? <SettingsPanels settings={s} adult={me.adult} onAdult={confirmAdult} onChange={(settings) => { send({ type: 'settings', settings }); patchPrefs({ settings }); }} />
-            : <Panel title="The plan"><div className="px-4 py-3"><Name>{s.packs.map((id) => PACK_NAMES[id]).join(', ')}</Name><Hint>Spicy: {HEATS[s.heat][1]}. {s.place === 'room' ? 'Same room' : 'On a call'}. {s.goal ? `Play to ${s.goal}` : 'Endless'}. {s.timer ? `${s.timer} second dare timer` : 'No timer'}.</Hint></div></Panel>}
-          <CustomCards hiddenCount={room.customCount} onAdd={(card) => send({ type: 'custom', card })} onClear={isHost ? () => send({ type: 'clearCustom' }) : undefined} />
+            ? <SettingsPanels mode={room.mode} settings={s} adult={me.adult} onAdult={confirmAdult} onChange={(settings) => { send({ type: 'settings', settings }); patchPrefs({ settings }); }} />
+            : <Panel title="The plan"><div className="px-4 py-3">{room.mode === 'tod' && <Name>{s.packs.map((id) => PACK_NAMES[id]).join(', ')}</Name>}<Hint>Spicy cards: {HEATS[s.heat][1].toLowerCase()}. {room.mode === 'tod'
+              ? `${s.place === 'room' ? 'Same room' : 'On a call'}. ${s.goal ? `Play to ${s.goal}` : 'Endless'}. ${s.timer ? `${s.timer} second dare timer` : 'No timer'}.`
+              : `${s.rounds ? `${s.rounds} cards` : 'Endless'}.${room.mode === 'never' && s.lives ? ` ${s.lives} lives each.` : ''}`}</Hint></div></Panel>}
+          <CustomCards mode={room.mode} hiddenCount={room.customCount} onAdd={(card) => send({ type: 'custom', card })} onClear={isHost ? () => send({ type: 'clearCustom' }) : undefined} />
         </div>
-        <aside className="lg:sticky lg:top-4"><Preview settings={s} /></aside>
+        <aside className={`lg:sticky lg:top-4 ${isHost ? 'max-lg:hidden' : ''}`}><Preview mode={room.mode} settings={s} /></aside>
       </div>
-      <Footer><Button className="min-h-14" onClick={leave}>Leave</Button>{isHost
-        ? <Button tone="orange" className="min-h-14 flex-1! text-xl" disabled={alone || pending > 0} onClick={() => send({ type: 'start' })}>{alone ? 'Waiting for players' : pending ? `Waiting for ${pending} to confirm 18+` : 'Start game'}</Button>
+      <Footer><ConfirmButton className="min-h-14!" sure="Sure?" onConfirm={leave}>Leave</ConfirmButton>{isHost
+        ? <Button tone="orange" className="min-h-14! flex-1! text-xl!" disabled={alone || pending > 0} onClick={() => send({ type: 'start' })}>{alone ? 'Waiting for players' : pending ? `Waiting for ${pending} to confirm 18+` : 'Start game'}</Button>
         : <p className="flex-1 text-center text-dim">The host starts the game.</p>}</Footer>
     </Page>
   );

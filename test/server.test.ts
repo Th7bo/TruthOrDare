@@ -103,3 +103,28 @@ test('spicy rooms need every player to confirm 18+', async () => {
   await guest.until((m) => m.game?.phase);
   for (const c of [host, guest, late]) c.ws.close();
 });
+
+test('voting rooms: host switches game, votes stay secret, guests can veto spicy only', async () => {
+  const host = await join({ type: 'create', name: 'Ed', adult: true, mode: 'likely', settings: { heat: 0 } });
+  const { code } = await host.until((m) => m.type === 'seat');
+  const guest = await join({ type: 'join', code, name: 'Flo', adult: true });
+  const lobby = await guest.until((m) => m.type === 'room' && m.players.length === 2);
+  assert.equal(lobby.mode, 'likely');
+  guest.send({ type: 'mode', mode: 'never' });
+  assert.match((await guest.until((m) => m.type === 'error')).message, /host/);
+  host.send({ type: 'mode', mode: 'rather' });
+  host.send({ type: 'start' });
+  await guest.until((m) => m.game?.mode === 'rather');
+  guest.send({ type: 'act', action: { type: 'skip' } });
+  await guest.until((m) => m.type === 'error');
+  guest.send({ type: 'act', action: { type: 'tally', votes: {} } });
+  await guest.until((m) => m.type === 'error');
+  host.send({ type: 'act', action: { type: 'vote', value: 'a' } });
+  const mid = await guest.until((m) => m.game?.round?.voted.length === 1);
+  assert.deepEqual(mid.game.round.votes, {});
+  guest.send({ type: 'act', action: { type: 'vote', value: 'b' } });
+  const shown = await host.until((m) => m.game?.phase === 'reveal');
+  assert.deepEqual(Object.values(shown.game.round.votes).sort(), ['a', 'b']);
+  host.ws.close();
+  guest.ws.close();
+});

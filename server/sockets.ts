@@ -2,7 +2,7 @@
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { RuleError } from '../src/lib/engine.ts';
+import { RuleError } from '../src/lib/settings.ts';
 import { Rooms, send, type Incoming, type Member, type Room } from './rooms.ts';
 
 type Upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => unknown;

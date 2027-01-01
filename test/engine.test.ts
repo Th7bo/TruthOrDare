@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PACKS, CHAOS, FORFEITS } from '../src/lib/content.ts';
-import { DEFAULTS, act, begin, cleanSettings, createGame, removePlayer, type Settings } from '../src/lib/engine.ts';
+import { act, begin, createGame, removePlayer } from '../src/lib/engine.ts';
+import { DEFAULTS, cleanSettings, type Settings } from '../src/lib/settings.ts';
 
 const people = (n = 3) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Player${i}`, color: '#fff' }));
 const game = (settings: Partial<Settings> = {}, extra: { custom?: unknown } = {}) => {

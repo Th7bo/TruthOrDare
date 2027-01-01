@@ -1,7 +1,9 @@
 'use client';
 // Small localStorage-backed stores, safe to use in server-rendered components.
 import { useSyncExternalStore } from 'react';
-import { DEFAULTS, MAX_SEEN, cleanCustom, cleanSettings, cleanText, type CustomCard, type Game, type Settings } from './engine.ts';
+import type { AnyGame } from './games.ts';
+import { isMode, type Mode } from './packs.ts';
+import { DEFAULTS, MAX_SEEN, cleanCustom, cleanSettings, cleanText, type CustomCard, type Settings } from './settings.ts';
 
 export interface Store<T> {
   get(): T;
@@ -43,13 +45,13 @@ const never = () => () => {};
 /** False on the server and during hydration, true afterwards. */
 export const useMounted = () => useSyncExternalStore(never, () => true, () => false);
 
-export interface Prefs { name: string; adult: boolean; settings: Settings; custom: CustomCard[] }
+export interface Prefs { mode: Mode; name: string; adult: boolean; settings: Settings; custom: CustomCard[] }
 const obj = (raw: unknown) => (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
 const strings = (raw: unknown) => (Array.isArray(raw) ? raw.filter((s): s is string => typeof s === 'string') : []);
 
-export const prefs = stored<Prefs>('tod.prefs', { name: '', adult: false, settings: DEFAULTS, custom: [] }, (raw) => {
+export const prefs = stored<Prefs>('tod.prefs', { mode: 'tod', name: '', adult: false, settings: DEFAULTS, custom: [] }, (raw) => {
   const p = obj(raw);
-  return { name: cleanText(p.name, 14), adult: p.adult === true, settings: cleanSettings(p.settings), custom: cleanCustom(p.custom) };
+  return { mode: isMode(p.mode) ? p.mode : 'tod', name: cleanText(p.name, 14), adult: p.adult === true, settings: cleanSettings(p.settings), custom: cleanCustom(p.custom) };
 });
 export const patchPrefs = (patch: Partial<Prefs>) => prefs.set((p) => ({ ...p, ...patch }));
 
@@ -59,9 +61,9 @@ export const markSeen = (id: string) => {
   if (!id.startsWith('custom')) seen.set((all) => [...all.filter((s) => s !== id), id].slice(-MAX_SEEN));
 };
 export const muted = stored<boolean>('tod.muted', false, (raw) => raw === true);
-export const localGame = stored<Game | null>('tod.game', null, (raw) => {
-  const g = raw as Game | null;
-  return g?.players && (g.turn || g.phase === 'over') ? g : null;
+export const localGame = stored<AnyGame | null>('tod.game', null, (raw) => {
+  const g = raw as AnyGame | null;
+  return isMode(g?.mode) && Array.isArray(g.players) ? g : null;
 });
 export const seat = stored<{ code: string; token: string } | null>('tod.seat', null, (raw) => {
   const { code, token } = obj(raw);

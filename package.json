@@ -2,7 +2,7 @@
   "name": "truth-or-dare",
   "version": "1.0.0",
   "private": true,
-  "description": "Truth or dare for one phone or online rooms.",
+  "description": "Four party games for one phone or online rooms.",
   "type": "module",
   "engines": {
     "node": ">=22.18"

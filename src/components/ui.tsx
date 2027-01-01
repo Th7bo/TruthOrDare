@@ -16,6 +16,7 @@ export function Title({ children, as: Tag = 'h1', className = 'text-[clamp(34px,
 
 const TONES = {
   stone: 'bg-stone [--hi:var(--color-stone-lit)] [--lo:var(--color-stone-low)]',
+  red: 'bg-red [--hi:var(--color-red-lit)] [--lo:var(--color-red-low)]',
   orange: 'bg-orange [--hi:var(--color-orange-lit)] [--lo:var(--color-orange-low)]',
 };
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { tone?: keyof typeof TONES };
@@ -26,6 +27,16 @@ export function Button({ tone, className, onClick, type = 'button', ...rest }: B
 }
 /** Smaller button for the top bar. */
 export const BarButton = (props: ButtonProps) => <Button className="min-h-11! px-3! text-base/4!" {...props} />;
+/** Asks for a second tap before doing something you can't undo. */
+export function ConfirmButton({ children, sure, onConfirm, className, tone }: { children: ReactNode; sure: string; onConfirm: () => void; className?: string; tone?: keyof typeof TONES }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const timer = setTimeout(() => setArmed(false), 3000);
+    return () => clearTimeout(timer);
+  }, [armed]);
+  return <Button tone={armed ? 'red' : tone} className={className} onClick={() => { if (armed) onConfirm(); setArmed(!armed); }}><span aria-live="polite">{armed ? sure : children}</span></Button>;
+}
 export const TextButton = ({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) => (
   <button type="button" className={cx('min-h-11 justify-self-center px-3 text-dim underline underline-offset-4 hover:text-white', className)} {...rest} />
 );
@@ -151,15 +162,16 @@ export function useToast() {
   return [view, (text: string) => { if (text) setNote({ text, id: Date.now() }); }] as const;
 }
 
-export function Bar({ code, lost, onLeave, children }: { code?: string; lost?: boolean; onLeave?: () => void; children?: ReactNode }) {
+export function Bar({ code, lost, children }: { code?: string; lost?: boolean; children?: ReactNode }) {
   const quiet = useStore(muted);
-  const logo = <><svg viewBox="0 0 16 16" className="size-8" shapeRendering="crispEdges" aria-hidden="true"><path fill="#3b62b8" d="M1 3h7v10H1z" /><path fill="#7fa0e6" d="M1 3h7v1H1z" /><path fill="#b92d33" d="M9 3h6v10H9z" /><path fill="#f07a6c" d="M9 3h6v1H9z" /><path fill="#ffd95e" d="M3 5h3v1H3zM5 6h1v2H5zM4 8h1v1H4zM4 10h1v1H4zM11 5h2v4h-2zM11 10h2v1h-2z" /></svg><span className={code ? 'max-sm:sr-only' : ''}>Truth or Dare</span></>;
-  const logoClass = 'font-pixel flex min-h-11 items-center gap-2.5 text-xl/none font-bold whitespace-nowrap';
   return (
     <header className="flex items-center gap-2.5 pt-[calc(10px+env(safe-area-inset-top))]">
-      {onLeave ? <button type="button" className={logoClass} onClick={onLeave}>{logo}</button> : <Link href="/" className={logoClass}>{logo}</Link>}
+      <Link href="/" className="font-pixel flex min-h-11 items-center gap-2.5 text-xl/none font-bold whitespace-nowrap">
+        <svg viewBox="0 2 16 12" className="h-7 w-9" shapeRendering="crispEdges" aria-hidden="true"><path fill="#3b62b8" d="M1 3h7v10H1z" /><path fill="#7fa0e6" d="M1 3h7v1H1z" /><path fill="#b92d33" d="M9 3h6v10H9z" /><path fill="#f07a6c" d="M9 3h6v1H9z" /><path fill="#ffd95e" d="M3 5h3v1H3zM5 6h1v2H5zM4 8h1v1H4zM4 10h1v1H4zM11 5h2v4h-2zM11 10h2v1h-2z" /></svg>
+        <span className={code ? 'max-sm:sr-only' : ''}>Party Cards</span>
+      </Link>
       {code && <span className="font-pixel bg-blue px-2.5 pt-1.5 pb-2 text-xl/none font-bold tracking-widest">{code}</span>}
-      {lost && <span role="status" className="text-sm text-[#ffb02e]">Reconnecting...</span>}
+      {lost && <span role="status" className="text-sm/4 text-[#ffb02e]">Reconnecting...</span>}
       <span className="flex-1" />
       {children}
       <Button className="size-11 min-h-11! p-0! pb-1!" aria-label="Sound" aria-pressed={!quiet} onClick={() => muted.set(!quiet)}>

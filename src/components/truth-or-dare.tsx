@@ -1,13 +1,12 @@
 'use client';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { skipIsFree, truthLocked, type Action, type GameView, type Turn } from '@/lib/engine';
-import { SHOUTS, type Shout } from '@/lib/protocol';
+import type { Shout } from '@/lib/protocol';
 import { play } from '@/lib/sound';
 import { markSeen } from '@/lib/store';
+import { Chips, ShoutBar, Shouts, useWakeLock, type LiveShout } from './board-parts';
 import { Burst, CardBack, CardFront } from './cards';
 import { Button, Face, Hint, Input, Page, Panel, Plaque, Sub, TextButton, Title } from './ui';
-
-export interface LiveShout { key: number; text: Shout; name: string; color: string; x: number; y: number }
 
 /** Seconds left. `offset` is how far the server clock is ahead of ours. */
 function Countdown({ deadline, total, offset }: { deadline: number; total: number; offset: number }) {
@@ -46,28 +45,7 @@ function Answer({ onSend }: { onSend: (text: string) => void }) {
   );
 }
 
-function useWakeLock() {
-  useEffect(() => {
-    let lock: WakeLockSentinel | undefined;
-    let gone = false;
-    const grab = async () => {
-      if (document.visibilityState !== 'visible') return;
-      try {
-        const next = await navigator.wakeLock?.request('screen');
-        if (gone) await next?.release(); else lock = next;
-      } catch { /* low battery or unsupported */ }
-    };
-    void grab();
-    document.addEventListener('visibilitychange', grab);
-    return () => {
-      gone = true;
-      document.removeEventListener('visibilitychange', grab);
-      void lock?.release();
-    };
-  }, []);
-}
-
-export function GameBoard({ game, turn, me, isHost = false, offset = 0, shouts = [], onAct, onShout, bar }: {
+export function TruthOrDareBoard({ game, turn, me, isHost = false, offset = 0, shouts = [], onAct, onShout, bar }: {
   game: GameView; turn: Turn; me?: string; isHost?: boolean; offset?: number; shouts?: LiveShout[]; onAct: (a: Action) => void; onShout?: (s: Shout) => void; bar: ReactNode;
 }) {
   const { settings } = game;
@@ -116,11 +94,7 @@ export function GameBoard({ game, turn, me, isHost = false, offset = 0, shouts =
             {canAct && <Button onClick={() => choose('random')}>Pick for me</Button>}
           </>
         )}
-        {shouts.map((s) => (
-          <div key={s.key} style={{ left: `${s.x}%`, top: `${s.y}%` }} className="animate-shout pointer-events-none absolute z-2 grid justify-items-center">
-            <Title as="p" className="text-4xl">{s.text}</Title><span style={{ background: s.color }} className="mt-2 px-1.5 text-sm font-extrabold text-night">{s.name}</span>
-          </div>
-        ))}
+        <Shouts shouts={shouts} />
       </div>
       <div className="grid gap-2.5">
         {card && mine && online && kind === 'truth' && settings.place === 'remote' && <Answer key={cardKey} onSend={(text) => onAct({ type: 'answer', text, n: turn.n })} />}
@@ -136,26 +110,16 @@ export function GameBoard({ game, turn, me, isHost = false, offset = 0, shouts =
         )}
         {card && !canAct && <p className="text-center text-dim">Waiting for {player.name} to finish.</p>}
         {online && !mine && isHost && <TextButton onClick={() => go('pass')}>{player.name} isn&apos;t there? Pass their turn</TextButton>}
-        {onShout && (
-          <div role="group" aria-label="Shout" className="flex gap-2">
-            {SHOUTS.map((s) => <button key={s} type="button" onClick={() => onShout(s)} className="font-pixel min-h-11 flex-1 border-2 border-lit bg-well text-[17px] font-bold text-gold active:scale-95">{s}</button>)}
-          </div>
-        )}
+        {onShout && <ShoutBar onShout={onShout} />}
       </div>
-      <ul className="flex flex-wrap gap-1.5">
-        {game.players.map((p) => (
-          <li key={p.id} aria-current={p.id === player.id || undefined} className="font-pixel flex items-center gap-2 border-2 border-edge bg-coal py-1 pr-2.5 pl-1 aria-current:bg-[#3a3b41] aria-current:shadow-[inset_0_-3px_#e08a4b]">
-            <Face color={p.color} off={p.away} /><span>{p.name}</span><b className="text-lg/none text-gold">{p.score}</b>
-          </li>
-        ))}
-      </ul>
+      <Chips players={game.players} active={(p) => p.id === player.id} badge={(p) => p.score} />
     </Page>
   );
 }
 
 const AWARDS = [['dares', 'Most reckless', 'dare', 'done'], ['truths', 'Open book', 'truth', 'told'], ['skipped', 'Biggest chicken', 'card', 'skipped']] as const;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-export function GameOver({ game, bar, children }: { game: GameView; bar: ReactNode; children: ReactNode }) {
+export function TruthOrDareOver({ game, bar, children }: { game: GameView; bar: ReactNode; children: ReactNode }) {
   const ranked = [...game.players].sort((a, b) => b.score - a.score);
   const winner = game.players.find((p) => p.id === game.winnerId);
   const tied = !winner && ranked[0]!.score > 0;

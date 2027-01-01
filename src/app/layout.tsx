@@ -11,8 +11,8 @@ const jersey = localFont({
 const nunito = localFont({ src: '../fonts/nunito.woff2', weight: '200 1000', variable: '--font-nunito' });
 
 export const metadata: Metadata = {
-  title: 'Truth or Dare',
-  description: 'Truth or dare for one phone or online rooms. No account, no ads.',
+  title: 'Party Cards',
+  description: 'Truth or Dare, Most Likely To, Never Have I Ever and Would You Rather, on one phone or in online rooms.',
 };
 export const viewport: Viewport = { themeColor: '#0d0d0e', viewportFit: 'cover' };
 
