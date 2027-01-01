@@ -1,0 +1,91 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-night: #0d0d0e;
+  --color-coal: #27282b;
+  --color-coal-up: #313237;
+  --color-well: #121315;
+  --color-edge: #08080a;
+  --color-lit: #3c3d42;
+  --color-blue: #34508f;
+  --color-blue-lit: #5b7cc4;
+  --color-blue-low: #1f3262;
+  --color-orange: #bd652b;
+  --color-orange-lit: #f0a063;
+  --color-orange-low: #77380f;
+  --color-stone: #6a6562;
+  --color-stone-lit: #918b86;
+  --color-stone-low: #413d3b;
+  --color-red: #b92d33;
+  --color-red-lit: #f07a6c;
+  --color-red-low: #6e151e;
+  --color-flirty: #b83a68;
+  --color-adult: #7a3fae;
+  --color-gold: #ffd95e;
+  --color-cream: #f6ecd6;
+  --color-text: #e9e7e3;
+  --color-dim: #aaa6a0;
+  --font-pixel: var(--font-jersey), 'Courier New', monospace;
+  --font-sans: var(--font-nunito), system-ui, sans-serif;
+  --animate-deal: deal 0.34s steps(7);
+  --animate-shout: shout 1.5s steps(16) forwards;
+  --animate-bit: bit 1s steps(14) forwards;
+  --animate-idle: idle 2.4s steps(4) infinite alternate;
+
+  @keyframes deal {
+    from { transform: scaleX(0.05) translateY(-14px); }
+    65% { transform: scaleX(1.03); }
+  }
+  @keyframes shout {
+    0% { transform: scale(0.3) rotate(-12deg); }
+    15% { transform: scale(1.2) rotate(4deg); }
+    25%, 75% { transform: none; opacity: 1; }
+    100% { transform: translateY(-30px); opacity: 0; }
+  }
+  @keyframes bit {
+    from { transform: none; }
+    to { transform: translate(var(--x), var(--y)) rotate(180deg); opacity: 0; }
+  }
+  @keyframes idle { to { transform: translateY(-8px); } }
+}
+
+@layer base {
+  html { background: var(--color-night); color-scheme: dark; overflow-x: clip; }
+  body { font-weight: 600; color: var(--color-text); overflow-x: clip; -webkit-tap-highlight-color: transparent; }
+  button, label:has(input[type='checkbox']) { cursor: pointer; }
+  button { touch-action: manipulation; }
+  :disabled { cursor: not-allowed; }
+  :focus-visible { outline: 3px solid var(--color-gold); outline-offset: 2px; }
+  ::placeholder { color: #8b8781; opacity: 1; }
+}
+
+/* Raised edge: light line on top, dark lip below. Set --hi and --lo per colour. */
+@utility bevel {
+  box-shadow: inset 0 3px var(--hi), inset 0 -4px var(--lo);
+}
+/* Stepped pixel corners */
+@utility notch {
+  clip-path: polygon(0 6px, 3px 6px, 3px 3px, 6px 3px, 6px 0, calc(100% - 6px) 0, calc(100% - 6px) 3px, calc(100% - 3px) 3px, calc(100% - 3px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 3px) calc(100% - 6px), calc(100% - 3px) calc(100% - 3px), calc(100% - 6px) calc(100% - 3px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 3px), 3px calc(100% - 3px), 3px calc(100% - 6px), 0 calc(100% - 6px));
+}
+@utility ink-shadow {
+  text-shadow: 2px 2px rgb(0 0 0 / 0.45);
+}
+/* Yellow-to-orange lettering. The real text draws the dark outline; ::after lays the gradient on top. */
+@utility lettering {
+  position: relative;
+  display: inline-block;
+  color: #131325;
+  text-shadow: 3px 0, -3px 0, 0 3px, 0 -3px, 3px 3px, -3px 3px, 3px -3px, -3px -3px, 0 6px, 3px 6px, -3px 6px;
+  &::after {
+    content: attr(data-text) / '';
+    position: absolute;
+    inset: 0;
+    color: transparent;
+    text-shadow: none;
+    background: linear-gradient(#ffe86b 18%, #ffc23a 46%, #f57c1f 72%, #d9501a) text;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; }
+}

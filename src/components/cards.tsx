@@ -1,0 +1,58 @@
+'use client';
+import type { CSSProperties, ReactNode } from 'react';
+import { PACKS } from '@/lib/content';
+import type { Ask, Card, Kind } from '@/lib/engine';
+
+export const PACK_NAMES: Record<string, string> = {
+  ...Object.fromEntries(PACKS.map((p) => [p.id, p.name])), custom: 'Your card', chaos: 'Chaos', forfeit: 'Forfeit',
+};
+const SKIN: Record<Kind, string> = {
+  truth: 'bg-[#3b62b8] [--hi:#7fa0e6] [--lo:#213a75]',
+  dare: 'bg-red [--hi:var(--color-red-lit)] [--lo:var(--color-red-low)]',
+  chaos: 'bg-[#a3571f] [--hi:#eba65d] [--lo:#653110]',
+  forfeit: 'bg-[#55504d] [--hi:#918b86] [--lo:#2c2927]',
+};
+// Pixel glyphs on a 7 x 9 grid
+const GLYPH: Record<Ask, string> = {
+  truth: 'M1 0h5v1H1zM0 1h2v2H0zM5 1h2v3H5zM4 4h2v1H4zM3 5h2v1H3zM3 7h2v2H3z',
+  dare: 'M2 0h3v4H2zM2 4h3v2H2zM2 7h3v2H2z',
+};
+
+const BITS = Array.from({ length: 18 }, (_, i) => {
+  const angle = (i / 18) * Math.PI * 2;
+  const reach = 120 + (i % 3) * 55;
+  return { '--x': `${Math.round(Math.cos(angle) * reach)}px`, '--y': `${Math.round(Math.sin(angle) * reach * 0.7)}px`, background: ['#ffd95e', '#f57c1f', '#f6ecd6'][i % 3] } as CSSProperties;
+});
+export const Burst = () => (
+  <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-1 grid place-items-center">
+    {BITS.map((style, i) => <i key={i} style={style} className="animate-bit col-start-1 row-start-1 size-2.5 motion-reduce:hidden" />)}
+  </div>
+);
+
+/** Face-down card. Tapping it is how you choose. */
+export function CardBack({ kind, note, disabled, onClick, className = '' }: { kind: Ask; note?: string; disabled?: boolean; onClick?: () => void; className?: string }) {
+  return (
+    <button type="button" disabled={disabled} onClick={onClick}
+      className={`notch bevel group grid min-h-[clamp(210px,38dvh,320px)] content-center justify-items-center gap-4 px-2 py-5 [--inset:10px] enabled:hover:brightness-110 enabled:active:translate-y-1 disabled:opacity-65 disabled:grayscale ${SKIN[kind]} ${className}`}>
+      <svg viewBox="-1 -1 9 11" className="h-[clamp(84px,16dvh,130px)] transition-transform duration-200 ease-[steps(4)] group-enabled:group-hover:-translate-y-2" shapeRendering="crispEdges" aria-hidden="true">
+        <path d={GLYPH[kind]} fill="none" stroke="#131325" strokeWidth="1.1" /><path d={GLYPH[kind]} fill="#131325" transform="translate(0 .6)" /><path d={GLYPH[kind]} fill="#ffd95e" />
+      </svg>
+      <span className="font-pixel ink-shadow text-4xl/none font-bold text-white uppercase">{kind}</span>
+      {note && <span className="font-pixel text-center text-base/5 text-white">{note}</span>}
+    </button>
+  );
+}
+
+export function CardFront({ kind, card, who, children, compact }: { kind: Kind; card: Card; who?: string; children?: ReactNode; compact?: boolean }) {
+  const long = card.text.length > 110;
+  return (
+    <div className={`notch bevel animate-deal grid content-between gap-5 px-5 pt-5 pb-6 ${compact ? 'min-h-[180px]' : 'min-h-[clamp(240px,42dvh,360px)]'} ${SKIN[kind]}`}>
+      <div className="font-pixel flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-[17px]/6 text-white">
+        <b className="ink-shadow text-2xl/7 text-gold uppercase">{kind === 'chaos' ? 'Everyone' : kind}</b>{who && <span>{who}</span>}
+        <em className={`ml-auto px-2 pt-0.5 pb-1 whitespace-nowrap not-italic ${card.heat === 2 ? 'bg-adult' : card.heat ? 'bg-[#ffc4d9] text-[#3d0a1e]' : 'bg-black/30'}`}>{PACK_NAMES[card.pack]}</em>
+      </div>
+      <p className={`font-extrabold break-words text-pretty text-white ${compact ? 'text-[21px]/7' : long ? 'text-[clamp(22px,5.4vw,29px)]/[1.25]' : 'text-[clamp(26px,6.6vw,36px)]/[1.2]'}`}>{card.text}</p>
+      <div>{children}</div>
+    </div>
+  );
+}
